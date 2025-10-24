@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Vật lí 12 - mô phỏng sự chuyển thể</title>
+<style>
+  :root{ --bg:#071226; --panel:#0f1724; --ui:#dfeeff; --accent:#6ad1ff; }
+  html,body{height:100%; margin:0; background:radial-gradient(ellipse at top left,#071226 0%, #00010a 70%); color:var(--ui); font-family:Inter,system-ui,Arial; display:flex; flex-direction:column; align-items:center;}
+  .topbar{width:100%; max-width:1200px; display:flex; justify-content:space-between; align-items:center; padding:14px;}
+  h1{margin:0; font-size:20px; color:var(--accent);}
+  .controls{display:flex; gap:8px; align-items:center; flex-wrap:wrap;}
+  button{background:linear-gradient(180deg,#2a9df4,#076fb0); color:white; border:0; padding:8px 12px; border-radius:8px; cursor:pointer; font-weight:700;}
+  button.ghost{background:linear-gradient(180deg,#6a4bc4,#3a1a80);}
+  .label{font-size:14px; color:#bfeff6; margin-left:8px;}
+  .content{display:flex; gap:20px; align-items:flex-start; width:100%; max-width:1200px; padding:10px; box-sizing:border-box}
+  #sketch-holder{box-shadow:0 20px 60px rgba(0,0,0,0.6); border-radius:14px; overflow:hidden; margin-bottom:14px; width:780px; height:560px; background:linear-gradient(180deg,#071826,#0b2030);}
+  #info-panel{width:320px; background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); padding:12px; border-radius:12px; font-size:14px; line-height:1.4; color:var(--ui);} 
+  #phaseCanvas{width:100%; height:240px; background:#071426; border-radius:8px; display:block}
+  select,input[type=range]{margin:4px; padding:4px;}
+  footer{margin:12px;color:#9fcfe9;font-size:13px;}
+  .small{font-size:12px;color:#cfeeff}
+  .note{color:#dcd0ff}
+  @media (max-width:980px){ .content{flex-direction:column;align-items:center;} #sketch-holder{width:92%;height:360px} #info-panel{width:92%}}
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>Vật lí 12 - mô phỏng sự chuyển thể</h1>
+    <div class="controls">
+      <button id="btnCool">Giảm -5°C</button>
+      <button id="btnHeat">Tăng +5°C</button>
+      <button id="btnReset" class="ghost">Reset</button>
+      <button id="btnAuto">Tự động</button>
+      <label class="small">Hướng:
+        <select id="autoDir"><option value="up">Tăng</option><option value="down">Giảm</option></select>
+      </label>
+      <label class="small">Chất:
+        <select id="materialSel">
+          <option value="water">Nước</option>
+          <option value="alcohol">Rượu</option>
+          <option value="iron">Sắt</option>
+        </select>
+      </label>
+      <label class="small">Nhiệt độ:
+        <input id="tempSlider" type="range" min="-200" max="5000" step="0.1" value="20" style="width:220px;vertical-align:middle;"/>
+      </label>
+      <div class="label" id="tempLabel">T = 20.0 °C</div>
+    </div>
+  </div>
+
+  <div class="content">
+    <div id="sketch-holder"></div>
+    <div id="info-panel">
+      <h3 style="margin-top:0;color:var(--accent)">Chú thích & phân tử</h3>
+      <canvas id="phaseCanvas" width="300" height="240"></canvas>
+      <div style="margin-top:10px;">
+        <p><b>Trạng thái:</b> <span id="stateTxt">—</span></p>
+        <p><b>Khoảng cách phân tử:</b> <span id="structTxt">—</span></p>
+        <p><b>Chuyển động:</b> <span id="motionTxt">—</span></p>
+        <p><b>Vận tốc trung bình:</b> <span id="velTxt">—</span></p>
+      </div>
+      <hr style="border-color:rgba(173,223,255,0.06)"/>
+      <div class="note">Nhiệt độ nóng chảy & sôi (xấp xỉ):<br>
+        <strong>Nước:</strong> 0°C / 100°C.<br>
+        <strong>Rượu (ethanol):</strong> -114.1°C / 78.37°C.<br>
+        <strong>Sắt:</strong> ~1538°C / ~2862°C. (Plasma ≈ &gt;5000°C)
+      </div>
+    </div>
+  </div>
+
+  <footer>Dải nhiệt độ: -200°C → 5000°C. Sắt vượt 5000°C → Plasma.</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.6.0/p5.min.js"></script>
+<script>
+// --- Globals & material data ---
+let canvasW=780, canvasH=560;
+let temperature=20.0;
+let autoMode=false, autoDir=1, autoSpeed=0.4;
+let material='water';
+const materials = {
+  water:{melt:0,boil:100,color:'#2aa6f7',molecule:'#9fe9ff',plasma:5000},
+  alcohol:{melt:-114.1,boil:78.37,color:'#9b5cff',molecule:'#d7b3ff',plasma:5000},
+  iron:{melt:1538,boil:2862,color:'#ff8b3a',molecule:'#ffd6b3',plasma:5000}
+};
+
+// Mô hình giọt nước lơ lửng
+let droplet,steam=[],bubbles=[],snow=[],crystals=[];
+let phaseCtx,phaseMolecules=[];
+
+function initPhaseMolecules(){
+  phaseMolecules=[];
+  for(let i=0;i<25;i++){
+    phaseMolecules.push({
+      x:20+Math.random()*260,
+      y:20+Math.random()*180,
+      r:6+Math.random()*2,
+      vx:(Math.random()-0.5)*0.5,
+      vy:(Math.random()-0.5)*0.5
+    });
+  }
+}
+
+function setup(){
+  let cnv=createCanvas(canvasW,canvasH);
+  cnv.parent('sketch-holder');
+  pixelDensity(1);
+  initScene();
+  initPhaseMolecules();
+  phaseCtx=document.getElementById('phaseCanvas').getContext('2d');
+
+  // UI hooks
+  document.getElementById('btnHeat').onclick=()=>changeTemp(5);
+  document.getElementById('btnCool').onclick=()=>changeTemp(-5);
+  document.getElementById('btnReset').onclick=resetAll;
+  document.getElementById('btnAuto').onclick=()=>{ autoMode=!autoMode; document.getElementById('btnAuto').innerText = autoMode? 'Tự động: Bật':'Tự động: Tắt'; };
+  document.getElementById('autoDir').onchange=(e)=>{autoDir = e.target.value==='up'?1:-1;};
+  document.getElementById('tempSlider').oninput=(e)=>{ temperature=parseFloat(e.target.value); updateTempUI(); };
+  document.getElementById('materialSel').onchange=(e)=>{ material=e.target.value; resetAll(); };
+  updateTempUI();
+}
+
+function initScene(){
+  droplet={x:width/2,y:height/2+30,r:140,baseR:140,wobble:0,wobbleSpeed:0.8,
+           velocity:createVector(0,0),moving:true,opacity:1.0};
+  steam=[];bubbles=[];snow=[];crystals=[];
+  temperature=20.0;updateTempUI();
+}
+function resetAll(){ initScene(); initPhaseMolecules(); }
+function changeTemp(d){ temperature = constrain(temperature + d, -200, 5000); updateTempUI(); }
+function updateTempUI(){ document.getElementById('tempLabel').innerText = `T = ${temperature.toFixed(1)} °C`; document.getElementById('tempSlider').value = temperature; }
+
+function draw(){
+  if(autoMode){ temperature = constrain(temperature + autoDir*autoSpeed, -200, 5000); updateTempUI(); }
+  background('#071826');
+  drawBackgroundAtmosphere();
+  drawGroundShadow();
+  updateSimulation();
+  if(material==='iron' && temperature >= materials.iron.plasma){ drawPlasma(); }
+  else { drawDroplet(); }
+  drawBubbles(); drawSteam();
+  if(temperature<=materials[material].melt+2) drawCrystals();
+  drawSnow();
+  drawPhaseBox();
+}
+
+// ----- Giọt nước & hiệu ứng -----
+function drawBackgroundAtmosphere(){
+  push();noStroke();
+  for(let i=0;i<40;i++){
+    let alpha=map(sin(frameCount*0.01+i),-1,1,0.02,0.06);
+    fill(255,255,255,alpha*255);
+    ellipse(80+(i*23)%width,30+((i*13)%150),1.2,1.2);
+  }
+  pop();
+}
+function drawGroundShadow(){
+  push();noStroke();
+  let grd=drawingContext.createRadialGradient(droplet.x,droplet.y+droplet.baseR*0.55,droplet.baseR*0.1,droplet.x,droplet.y+droplet.baseR*0.55,droplet.baseR*1.3);
+  grd.addColorStop(0,'rgba(0,0,0,0.25)');
+  grd.addColorStop(1,'rgba(0,0,0,0.0)');
+  drawingContext.fillStyle=grd;
+  ellipse(droplet.x,droplet.y+droplet.baseR*0.55,droplet.baseR*1.4,droplet.baseR*0.6);
+  pop();
+}
+function drawDroplet(){
+  push();translate(droplet.x,droplet.y);
+  if(temperature>materials[material].melt&&droplet.moving){
+    droplet.wobble+=0.02*droplet.wobbleSpeed;
+    let wob=sin(droplet.wobble)*2.0;translate(0,wob);
+  }
+  const R=droplet.r;
+  let g=drawingContext.createRadialGradient(-R*0.2,-R*0.25,max(1,R*0.05),0,0,R*1.05);
+  if(temperature<=materials[material].melt){
+    g.addColorStop(0,'rgba(235,255,255,0.98)');
+    g.addColorStop(0.6,'rgba(200,245,255,0.95)');
+    g.addColorStop(1,'rgba(180,230,245,0.85)');
+  }
+  else{
+    g.addColorStop(0,'rgba(255,255,255,0.95)');
+    g.addColorStop(0.15,'rgba(140,220,255,0.95)');
+    g.addColorStop(0.7,'rgba(50,150,220,0.95)');
+    g.addColorStop(1,'rgba(20,80,150,0.85)');
+  }
+  drawingContext.fillStyle=g;noStroke();ellipse(0,0,R*2*1.02,R*1.6);
+  if(temperature<=materials[material].melt) drawIceFacets(R);
+  pop();
+}
+function drawIceFacets(R){
+  push();translate(droplet.x,droplet.y);stroke(255,255,255,120);strokeWeight(1);
+  for(let i=0;i<8;i++){
+    let ang=map(i,0,8,-PI*0.8,PI*0.8);
+    let x1=cos(ang)*R*0.1,y1=sin(ang)*R*0.2;
+    let x2=cos(ang+0.8)*R*0.9,y2=sin(ang+0.8)*R*0.6;
+    line(x1,y1,x2,y2);
+  }pop();
+}
+
+// Plasma cho sắt
+function drawPlasma(){
+  push();translate(width/2, height/2+20);
+  for(let i=0;i<200;i++){
+    let ang=random(TWO_PI);
+    let r=random(0,droplet.baseR*0.9);
+    let x=cos(ang)*r+random(-10,10);
+    let y=sin(ang)*r+random(-20,20);
+    noStroke();fill(random(200,255), random(120,255), random(50,255), random(80,200));
+    ellipse(x,y, random(1,4), random(1,4));
+  }
+  pop();
+}
+
+// ---- Simulation update ----
+function updateSimulation(){
+  let MELT=materials[material].melt;
+  let BOIL=materials[material].boil;
+  if(temperature>=BOIL&&droplet.r>0.8){
+    let shrinkRate=0.02*(1+(temperature-BOIL)/40);
+    droplet.r=max(0,droplet.r-shrinkRate);
+    if(random()<0.6) spawnBubble();
+    if(random()<0.4) spawnSteam();
+  }
+  if(temperature<=MELT){
+    droplet.moving=false;
+    if(random()<0.06) spawnCrystal();
+    if(random()<0.05) spawnSnow();
+  } else { droplet.moving=true; }
+  for(let i=bubbles.length-1;i>=0;i--){ let b=bubbles[i]; b.y+=b.vy;b.x+=b.vx; b.life-=0.01; if(b.life<=0) bubbles.splice(i,1);}
+  for(let i=steam.length-1;i>=0;i--){ let s=steam[i]; s.x+=s.vx;s.y+=s.vy;s.life-=0.008;s.r+=0.06;if(s.life<=0)steam.splice(i,1);}
+  for(let i=snow.length-1;i>=0;i--){ let s=snow[i]; s.y+=s.vy; if(s.y>height+20) snow.splice(i,1);}
+  for(let i=crystals.length-1;i>=0;i--){ let c=crystals[i]; c.life-=0.008; if(c.life<=0) crystals.splice(i,1);}
+}
+
+// ---- Particles ----
+function spawnBubble(){ if(bubbles.length>120) return; let x=droplet.x+random(-20,20), y=droplet.y; bubbles.push({x,y,vx:random(-0.5,0.5),vy:random(-1,-0.5),r:random(3,9),life:1.0}); }
+function spawnSteam(){ if(steam.length>80) return; let x=droplet.x+random(-droplet.r*0.5,droplet.r*0.5); let y=droplet.y-droplet.r*0.6+random(-6,6); steam.push({x,y,vx:random(-0.4,0.4),vy:random(-0.3,-1.0),r:random(10,26),life:1.0}); }
+function spawnSnow(){ snow.push({x:random(droplet.x-droplet.r,droplet.x+droplet.r),y:droplet.y-droplet.r-20,r:random(1.0,3.2),vy:random(0.3,1.0)}); }
+function spawnCrystal(){ let x=droplet.x+random(-droplet.r,droplet.r), y=droplet.y+random(-droplet.r*0.6,droplet.r*0.6); crystals.push({x,y,s:random(3,10),life:1.0,a:random(TWO_PI)}); }
+
+function drawBubbles(){ push(); for(let b of bubbles){ noStroke(); fill(255,255,255,200); ellipse(b.x,b.y,b.r,b.r);} pop();}
+function drawSteam(){ push(); for(let s of steam){ let grad=drawingContext.createRadialGradient(s.x,s.y,1,s.x,s.y,s.r); grad.addColorStop(0,`rgba(255,255,255,${0.8*s.life})`); grad.addColorStop(1,'rgba(255,255,255,0)'); drawingContext.fillStyle=grad; ellipse(s.x,s.y,s.r,s.r*0.7);} pop();}
+function drawSnow(){ push(); fill(255); noStroke(); for(let s of snow){ ellipse(s.x,s.y,s.r,s.r);} pop();}
+function drawCrystals(){ push(); for(let c of crystals){ push(); translate(c.x,c.y); rotate(c.a+frameCount*0.002); stroke(255,200); for(let k=0;k<6;k++){ line(0,0,0,c.s);} pop(); } pop(); }
+
+// ---- Phase Box ----
+function drawPhaseBox(){
+  if(!phaseCtx) return; const ctx=phaseCtx; ctx.clearRect(0,0,300,240);
+  let state='liquid'; if(temperature<=materials[material].melt-1) state='solid'; else if(temperature>=materials[material].boil+1) state='gas';
+  ctx.fillStyle='#071426'; ctx.fillRect(0,0,300,240); ctx.fillStyle=materials[material].molecule;
+  let totalV=0,count=0;
+  if(state==='solid'){
+    for(let i=30;i<270;i+=60){ for(let j=30;j<210;j+=60){ ctx.beginPath(); ctx.arc(i,j,7,0,2*Math.PI); ctx.fill(); } }
+    document.getElementById('stateTxt').innerText='Rắn';
+    document.getElementById('structTxt').innerText='Có trật tự, khoảng cách cố định';
+    document.getElementById('motionTxt').innerText='Dao động quanh vị trí cân bằng cố định';
+  }
+  else if(state==='liquid'){
+    for(let m of phaseMolecules){ m.x+=m.vx;m.y+=m.vy; if(m.x<15||m.x>285) m.vx*=-1; if(m.y<15||m.y>205) m.vy*=-1;
+      ctx.beginPath(); ctx.arc(m.x,m.y,m.r,0,2*Math.PI); ctx.fill(); totalV+=Math.hypot(m.vx,m.vy); count++; }
+    document.getElementById('stateTxt').innerText='Lỏng';
+    document.getElementById('structTxt').innerText='Kém trật tự hơn thể rắn';
+    document.getElementById('motionTxt').innerText='Dao động quanh vị trí cân bằng luôn thay đổi';
+  }
+  else {
+    if(material==='iron' && temperature>=materials.iron.plasma){
+      for(let i=0;i<120;i++){ let x=15+Math.random()*270, y=15+Math.random()*210; ctx.beginPath(); ctx.arc(x,y,4,0,2*Math.PI); ctx.fillStyle=`rgba(${200+Math.random()*55},${50+Math.random()*200},${50+Math.random()*200},0.9)`; ctx.fill(); }
+      document.getElementById('stateTxt').innerText='Plasma';
+      document.getElementById('structTxt').innerText='Ion hóa, phân tán';
+      document.getElementById('motionTxt').innerText='Ion & electron hỗn loạn, rất nhanh';
+    } else {
+      for(let i=0;i<80;i++){ let x=15+Math.random()*270, y=15+Math.random()*210; ctx.beginPath(); ctx.arc(x,y,5,0,2*Math.PI); ctx.fill(); }
+      document.getElementById('stateTxt').innerText='Khí';
+      document.getElementById('structTxt').innerText='Không có trật tự, khoảng cách lớn';
+      document.getElementById('motionTxt').innerText='Chuyển động hỗn loạn';
+    }
+  }
+  let avgV=count>0?(totalV/count):0; document.getElementById('velTxt').innerText=avgV.toFixed(3)+' (đv tương đối)';
+}
+</script>
+</body>
+</html>
